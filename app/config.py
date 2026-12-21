@@ -19,10 +19,17 @@ LLM_MODEL = DEFAULT_MODEL
 # Reasoning control for reasoning-capable models (OpenRouter `reasoning` param):
 # level = "" (provider default) | minimal | low | medium | high | off.
 REASONING = os.environ.get("LLM_REASONING", "")
-# Hard ceiling on reasoning tokens (0 = no ceiling: use raw effort levels).
+# Requested reasoning budget (0 = no ceiling: use raw effort levels).
 # OpenRouter accepts either `effort` or `max_tokens`, not both; we express levels
-# as token budgets so every request is hard-bounded against runaway thinking.
+# as token budgets. Only models advertising `reasoning.supports_max_tokens` treat
+# this as a hard ceiling — for effort-only models it is mapped to an effort tier.
 REASONING_MAX_TOKENS = int(os.environ.get("LLM_REASONING_MAX_TOKENS", "65536"))
+# Top-level completion cap (reasoning + visible output share it). 0 = omit it and
+# let the provider choose — OpenRouter then reserves 65536 tokens for some models,
+# which can exceed a key's remaining credit and cause a 402. Set a lower value to
+# fit a budget. If a 402 reports how many tokens are affordable, `_chat` retries
+# once with that cap automatically.
+MAX_OUTPUT_TOKENS = int(os.environ.get("LLM_MAX_OUTPUT_TOKENS", "0"))
 PORT = int(os.environ.get("PORT", "8000"))
 
 # Upload limits (keep requests manageable for chat-completions endpoints)

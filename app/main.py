@@ -44,6 +44,7 @@ def get_config():
             "default_base_url": config.LLM_BASE,
             "default_reasoning": config.REASONING,
             "default_reasoning_max_tokens": config.REASONING_MAX_TOKENS,
+            "default_max_output_tokens": config.MAX_OUTPUT_TOKENS,
             "default_pdf_as_file": config.PDF_AS_FILE,
             "default_pdf_engine": config.PDF_ENGINE,
             "transcribe": tx}
@@ -71,6 +72,7 @@ async def create_job(background_tasks: BackgroundTasks,
                      transcribe: bool = Form(True),
                      reasoning: str = Form(""),
                      reasoning_max_tokens: Optional[int] = Form(None),
+                     max_output_tokens: Optional[int] = Form(None),
                      pdf_as_file: bool = Form(False),
                      pdf_engine: Optional[str] = Form(None)):
     if not files:
@@ -128,6 +130,7 @@ async def create_job(background_tasks: BackgroundTasks,
         transcribe_only=transcribe_only,
         reasoning=reasoning or config.REASONING,
         reasoning_max_tokens=reasoning_max_tokens,
+        max_output_tokens=max_output_tokens,
         transcribe=transcribe,
         pdf_as_file=pdf_as_file,
         pdf_engine=pdf_engine or config.PDF_ENGINE)
@@ -149,7 +152,8 @@ def fix_job(job_id: str, background_tasks: BackgroundTasks,
             temperature: Optional[float] = Form(None),
             base_url: Optional[str] = Form(None),
             reasoning: Optional[str] = Form(None),
-            reasoning_max_tokens: Optional[int] = Form(None)):
+            reasoning_max_tokens: Optional[int] = Form(None),
+            max_output_tokens: Optional[int] = Form(None)):
     job_dir = config.DATA_DIR / "jobs" / job_id
     if not job_dir.exists():
         raise HTTPException(404, "Job not found.")
@@ -159,7 +163,8 @@ def fix_job(job_id: str, background_tasks: BackgroundTasks,
     background_tasks.add_task(pipeline.retry_fix, job_dir,
                               model or None, temperature,
                               api_key or "", base_url or None,
-                              reasoning or "", reasoning_max_tokens)
+                              reasoning or "", reasoning_max_tokens,
+                              max_output_tokens)
     return {"id": job_id, "status": "fixing"}
 
 

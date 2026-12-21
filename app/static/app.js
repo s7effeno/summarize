@@ -15,6 +15,7 @@ fetch('/api/config').then(r => r.json()).then(c => {
   if (c.default_base_url) $('baseUrl').value = c.default_base_url;
   if (c.default_reasoning) $('reasoning').value = c.default_reasoning;
   if (c.default_reasoning_max_tokens != null) $('reasoningMax').value = c.default_reasoning_max_tokens;
+  if (c.default_max_output_tokens != null) $('maxOutput').value = c.default_max_output_tokens;
   if (c.default_pdf_as_file) $('pdfMode').value = 'file';
   if (c.default_pdf_engine && [...$('pdfEngine').options].some(o => o.value === c.default_pdf_engine)) {
     $('pdfEngine').value = c.default_pdf_engine;
@@ -69,6 +70,8 @@ $('go').onclick = async () => {
   fd.append('reasoning', $('reasoning').value);
   const rmax = $('reasoningMax').value.trim();
   if (rmax !== '') fd.append('reasoning_max_tokens', rmax);
+  const omax = $('maxOutput').value.trim();
+  if (omax !== '') fd.append('max_output_tokens', omax);
   if ($('pdfMode').value === 'file') fd.append('pdf_as_file', 'true');
   const pdfEng = $('pdfEngine').value;
   if (pdfEng && pdfEng !== 'auto') fd.append('pdf_engine', pdfEng);
@@ -95,6 +98,8 @@ $('fix').onclick = async () => {
   fd.append('reasoning', $('reasoning').value);
   const rmax = $('reasoningMax').value.trim();
   if (rmax !== '') fd.append('reasoning_max_tokens', rmax);
+  const omax = $('maxOutput').value.trim();
+  if (omax !== '') fd.append('max_output_tokens', omax);
   const r = await fetch('/api/jobs/' + currentId + '/fix', { method: 'POST', body: fd });
   if (!r.ok) { alert('Fix failed to start: ' + await r.text()); return; }
   clearInterval(timer);

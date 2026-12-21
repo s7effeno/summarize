@@ -69,7 +69,16 @@ def main() -> None:
                          "LLM_REASONING_MAX_TOKENS). The level maps to a token budget "
                          "clamped to this ceiling, which prevents runaway thinking "
                          "(the cause of empty outputs). 0 = no ceiling: send raw "
-                         "effort levels instead.")
+                         "effort levels instead. Note: providers that do not "
+                         "support reasoning token caps map this to an effort "
+                         "level, so it may not bound output there.")
+    ap.add_argument("--max-output-tokens", dest="max_output_tokens",
+                    type=int, default=None,
+                    help="Cap the whole completion (reasoning + notes), in tokens "
+                         "(default: LLM_MAX_OUTPUT_TOKENS, 0 = provider default). "
+                         "Set this when a key's credit limit rejects the request: "
+                         "providers reserve this many tokens up front (OpenRouter "
+                         "assumes 65536 when it is omitted). 0 = omit.")
     ap.add_argument("--as-file", dest="pdf_as_file", action="store_true", default=None,
                     help="Send PDFs whole as a provider-parsed `file` part instead of "
                          "rendering pages to images (OpenRouter/OpenAI). Cheaper for "
@@ -134,6 +143,7 @@ def main() -> None:
             transcribe=args.transcribe,
             reasoning=args.reasoning or config.REASONING,
             reasoning_max_tokens=args.reasoning_max_tokens,
+            max_output_tokens=args.max_output_tokens,
             pdf_as_file=(args.pdf_as_file if args.pdf_as_file is not None
                          else config.PDF_AS_FILE),
             pdf_engine=args.pdf_engine or config.PDF_ENGINE)

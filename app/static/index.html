@@ -44,8 +44,9 @@
 <option value="high">high</option>
 <option value="off">off</option>
 </select>
-<input id="reasoningMax" type="number" min="0" step="1024" value="65536" style="margin-top:6px" title="Hard ceiling on reasoning tokens (0 = no ceiling: send raw effort levels)"/>
-<p class="hint">Ignored by non-reasoning models. Level picks a thinking budget, clamped to the token cap — a cap stops runaway thinking that can otherwise empty the output. Trace saved as reasoning.md; billed as output tokens.</p></div>
+<input id="reasoningMax" type="number" min="0" step="1024" value="65536" style="margin-top:6px" title="Requested reasoning budget (0 = no ceiling: send raw effort levels). Only a hard cap on models that support reasoning token limits."/>
+<input id="maxOutput" type="number" min="0" step="1024" value="0" style="margin-top:6px" title="Cap the whole completion (reasoning + notes) in tokens; 0 = omit. Providers reserve this many tokens up front (OpenRouter assumes 65536), so a low key credit limit may require setting it."/>
+<p class="hint">Ignored by non-reasoning models. Level picks a thinking budget; some providers map it to an effort tier instead of a hard cap. Set <em>max output</em> to bound reasoning + notes together and avoid credit-limit (402) rejections. Trace saved as reasoning.md; billed as output tokens.</p></div>
 <div><label>Base URL</label>
 <input id="baseUrl" type="text" value="https://openrouter.ai/api/v1" title="OpenAI-compatible endpoint"/></div>
 </div>

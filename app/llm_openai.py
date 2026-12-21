@@ -87,7 +87,8 @@ def estimate_cost(usage: dict, model: str) -> dict:
     rin, rout = rates
     total = prompt / 1e6 * rin + output / 1e6 * rout
     if not total:
-        note = "free model"
+        note = ("free model" if rin == 0 and rout == 0
+                else "no tokens billed (request produced no usage)")
     elif live:
         note = "estimate at live OpenRouter rates"
     else:
@@ -131,7 +132,8 @@ def _usage_dict(usage, finish_reason: str | None = None) -> dict:
 
 # Token budget per reasoning level. OpenRouter accepts either `effort` or
 # `max_tokens` (never both) and maps `max_tokens` to an effort level on models
-# that only support effort, so a budget is the portable, hard-bounding knob.
+# that only support effort, so this is a hint rather than a hard cap there. The
+# portable hard bound is the top-level `max_tokens` (see MAX_OUTPUT_TOKENS).
 LEVEL_BUDGETS = {"minimal": 2048, "low": 4096, "medium": 16384, "high": 65536}
 DEFAULT_BUDGET = 8192  # used when reasoning is on but no level is picked
 _OFF = {"off", "none", "disabled", "false", "0"}
@@ -142,9 +144,10 @@ def _reasoning_body(level: str, max_tokens: int = 0) -> dict | None:
 
     off/none/0 -> {"enabled": false}.
     With a ceiling (the default, see LLM_REASONING_MAX_TOKENS): the level picks a
-    token budget, clamped to the ceiling, and we send {"max_tokens": budget}. This
-    hard-bounds runaway thinking, which can otherwise spend the entire output
-    budget and return nothing.
+    token budget, clamped to the ceiling, and we send {"max_tokens": budget}.
+    Only models advertising `reasoning.supports_max_tokens` enforce this as a
+    ceiling; others map it to an effort tier. Use `max_output_tokens` to bound
+    the whole completion everywhere.
     With no ceiling (--reasoning-max-tokens 0): fall back to raw effort levels /
     an explicit numeric level, or omit the param entirely (provider default).
     """
@@ -169,7 +172,8 @@ def _reasoning_desc(level: str, max_tokens: int = 0) -> str:
     if body.get("enabled") is False:
         return ", reasoning off"
     if "max_tokens" in body:
-        return f", reasoning {level or 'default'} ({body['max_tokens']} tok cap)"
+        return (f", reasoning {level or 'default'} "
+                f"({body['max_tokens']} tok budget; hard cap only if supported)")
     return f", reasoning {body.get('effort', level)}"
 
 
@@ -199,11 +203,14 @@ def _reasoning_text(resp) -> str:
 def _chat(client, model: str, system: str, content: list,
           temperature: float, log: LogFn | None, max_wait_s: int = 1200,
           reasoning: str = "", reasoning_max_tokens: int = 0,
+          max_output_tokens: int = 0,
           trace: list[str] | None = None,
           plugins: list | None = None):
     """chat.completions with retries on rate-limit/overload errors.
 
     `reasoning`/`reasoning_max_tokens` select OpenRouter's reasoning budget;
+    `max_output_tokens` caps the whole completion (reasoning + text) — the only
+    hard bound, and the one providers use to reserve credit up front;
     `plugins` carries OpenRouter-only request extras (e.g. the PDF file-parser);
     `trace`, when given, collects the model's reasoning text for the caller.
     """
@@ -211,6 +218,7 @@ def _chat(client, model: str, system: str, content: list,
     import re as _re
     waited = 0.0
     attempt = 0
+    affordable_retry = False
     extra_body: dict = {}
     body = _reasoning_body(reasoning, reasoning_max_tokens)
     if body:
@@ -218,13 +226,17 @@ def _chat(client, model: str, system: str, content: list,
     if plugins:
         extra_body["plugins"] = plugins
     extra = {"extra_body": extra_body} if extra_body else {}
+    cap = int(max_output_tokens or 0)
     while True:
+        kwargs = dict(extra)
+        if cap > 0:
+            kwargs["max_tokens"] = cap
         try:
             resp = client.chat.completions.create(
                 model=model,
                 messages=[{"role": "system", "content": system},
                           {"role": "user", "content": content}],
-                temperature=temperature, **extra)
+                temperature=temperature, **kwargs)
             # OpenRouter reports upstream/provider failures as HTTP 200 with an
             # `error` body and null choices; surface it instead of a silent empty.
             err = getattr(resp, "error", None)
@@ -238,6 +250,19 @@ def _chat(client, model: str, system: str, content: list,
         except Exception as e:
             msg = str(e)
             low = msg.lower()
+            # A key/credit limit makes the provider reserve `max_tokens` up front.
+            # When it tells us how many tokens we can afford, retry once at that
+            # cap instead of failing (OpenRouter reserves 65536 when none is set).
+            m = _re.search(r"can only afford (\d+)", msg)
+            if m and "402" in msg and not affordable_retry:
+                afford = int(m.group(1))
+                if afford >= 512 and (cap <= 0 or cap > afford):
+                    affordable_retry = True
+                    cap = afford
+                    if log:
+                        log(f"Key budget covers only {afford} output tokens; "
+                            f"retrying with max_tokens={afford}…")
+                    continue
             # Some providers reject the `reasoning` param outright. Drop just it
             # and retry once so an unsupported model never breaks a working job.
             if "reasoning" in extra_body and "reasoning" in low and any(
@@ -296,6 +321,7 @@ def generate_notes(system: str, texts: list[tuple[str, str]],
                    base_url: str | None = None, temperature: float = 0.2,
                    log: LogFn | None = None, reasoning: str = "",
                    reasoning_max_tokens: int = 0,
+                   max_output_tokens: int = 0,
                    trace: list[str] | None = None,
                    documents: list[tuple[str, str, bytes]] | None = None,
                    pdf_engine: str = "") -> tuple[str, dict]:
@@ -321,11 +347,13 @@ def generate_notes(system: str, texts: list[tuple[str, str]],
         extra = f"{n_img} images" + (f" + {len(documents)} pdf file(s)"
                                      if documents else "")
         eng = f" [pdf engine {engine}]" if plugins else ""
+        cap_desc = f", max {max_output_tokens} output tok" if max_output_tokens else ""
         log(f"Generating notes via OpenAI-compatible {model} "
             f"({n_txt} text chars, {extra}){eng}"
-            f"{_reasoning_desc(reasoning, reasoning_max_tokens)}…")
+            f"{_reasoning_desc(reasoning, reasoning_max_tokens)}{cap_desc}…")
     resp = _chat(client, model, system, content, temperature, log,
                  reasoning=reasoning, reasoning_max_tokens=reasoning_max_tokens,
+                 max_output_tokens=max_output_tokens,
                  trace=trace, plugins=plugins)
     text = ""
     fr = None
@@ -344,6 +372,7 @@ def fix_latex(broken_tex: str, errors: str, model: Optional[str] = None,
               temperature: float = 0.2,
               log: LogFn | None = None, reasoning: str = "",
               reasoning_max_tokens: int = 0,
+              max_output_tokens: int = 0,
               trace: list[str] | None = None) -> tuple[str, dict]:
     from .prompts import FIX_SYSTEM_PROMPT
     model = model or config.LLM_MODEL
@@ -354,6 +383,7 @@ def fix_latex(broken_tex: str, errors: str, model: Optional[str] = None,
                _text_block(errors[-8000:])]
     resp = _chat(client, model, FIX_SYSTEM_PROMPT, content, temperature, log,
                  reasoning=reasoning, reasoning_max_tokens=reasoning_max_tokens,
+                 max_output_tokens=max_output_tokens,
                  trace=trace)
     text = ""
     fr = None

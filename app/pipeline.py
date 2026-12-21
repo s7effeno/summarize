@@ -81,6 +81,7 @@ def run_job(job_dir: Path, model: str | None = None, api_key: str = "",
             screenshots_fps: float | None = None,
             transcribe_only: bool = False, reasoning: str = "",
             reasoning_max_tokens: int | None = None,
+            max_output_tokens: int | None = None,
             transcribe: bool = True, pdf_as_file: bool = False,
             pdf_engine: str = "") -> None:
     log_path = job_dir / "job.log"
@@ -111,6 +112,7 @@ def run_job(job_dir: Path, model: str | None = None, api_key: str = "",
             raise ValueError("Nothing to send: --no-transcript needs --screenshot FPS "
                              "(a raw audio/video file can't be sent to a text+images API).")
         rmax = config.REASONING_MAX_TOKENS if reasoning_max_tokens is None else int(reasoning_max_tokens)
+        omax = config.MAX_OUTPUT_TOKENS if max_output_tokens is None else int(max_output_tokens)
         (job_dir / "params.json").write_text(
             __import__("json").dumps({"model": model, "temperature": temperature,
                                        "language": language,
@@ -125,6 +127,7 @@ def run_job(job_dir: Path, model: str | None = None, api_key: str = "",
                                        "transcribe": transcribe,
                                        "reasoning": reasoning,
                                        "reasoning_max_tokens": rmax,
+                                       "max_output_tokens": omax,
                                        "pdf_as_file": pdf_as_file,
                                        "pdf_engine": pdf_engine,
                                        "base_url": base_url}),
@@ -219,7 +222,7 @@ def run_job(job_dir: Path, model: str | None = None, api_key: str = "",
             api_key=api_key, base_url=base_url or config.LLM_BASE,
             temperature=temperature, log=log,
             reasoning=reasoning or config.REASONING,
-            reasoning_max_tokens=rmax, trace=trace,
+            reasoning_max_tokens=rmax, max_output_tokens=omax, trace=trace,
             documents=documents, pdf_engine=pdf_engine or config.PDF_ENGINE)
         _save_reasoning(job_dir, trace, log)
         total_usage = _add_usage(job_dir, usage, "generate")
@@ -234,9 +237,10 @@ def run_job(job_dir: Path, model: str | None = None, api_key: str = "",
                 hint += f" finish_reason={fr}."
             if rt and ot and rt >= ot:
                 hint += (f" The entire output budget was spent reasoning "
-                         f"({rt}/{ot} tokens) — lower the reasoning level or the "
-                         f"reasoning token cap (LLM_REASONING_MAX_TOKENS), or add "
-                         f"transcripts so the model has less to infer from images.")
+                         f"({rt}/{ot} tokens) — lower the reasoning level and cap "
+                         f"the whole completion (--max-output-tokens / "
+                         f"LLM_MAX_OUTPUT_TOKENS). The reasoning cap only binds on "
+                         f"models that support reasoning token limits.")
             raise ValueError("Model returned empty output." + hint)
         lang = None if language == "auto" else language
         tex = sanitise_latex(raw, preferred_language=lang)
@@ -269,7 +273,8 @@ def run_job(job_dir: Path, model: str | None = None, api_key: str = "",
 def retry_fix(job_dir: Path, model: str | None = None,
               temperature: float | None = None, api_key: str = "",
               base_url: str | None = None, reasoning: str = "",
-              reasoning_max_tokens: int | None = None) -> None:
+              reasoning_max_tokens: int | None = None,
+              max_output_tokens: int | None = None) -> None:
     """Manual fix pass: send current .tex + saved compiler errors back to the model, once."""
     import json
 
@@ -292,6 +297,9 @@ def retry_fix(job_dir: Path, model: str | None = None,
     if reasoning_max_tokens is None:
         reasoning_max_tokens = params.get("reasoning_max_tokens")
     rmax = config.REASONING_MAX_TOKENS if reasoning_max_tokens is None else int(reasoning_max_tokens)
+    if max_output_tokens is None:
+        max_output_tokens = params.get("max_output_tokens")
+    omax = config.MAX_OUTPUT_TOKENS if max_output_tokens is None else int(max_output_tokens)
     language = params.get("language", "auto")
     lang = None if language == "auto" else language
 
@@ -307,7 +315,8 @@ def retry_fix(job_dir: Path, model: str | None = None,
             tex_path.read_text(encoding="utf-8"), errors,
             model=model, api_key=api_key, base_url=base_url,
             temperature=float(temperature), log=log,
-            reasoning=reasoning, reasoning_max_tokens=rmax, trace=trace)
+            reasoning=reasoning, reasoning_max_tokens=rmax,
+            max_output_tokens=omax, trace=trace)
         _save_reasoning(job_dir, trace, log)
         _add_usage(job_dir, usage, "fix")
         if not fixed_raw.strip():
@@ -316,7 +325,8 @@ def retry_fix(job_dir: Path, model: str | None = None,
             hint = f" finish_reason={fr}." if fr else ""
             if rt and ot and rt >= ot:
                 hint += (f" All {ot} output tokens were reasoning — lower the "
-                         f"reasoning level or the reasoning token cap.")
+                         f"reasoning level and cap the whole completion "
+                         f"(--max-output-tokens / LLM_MAX_OUTPUT_TOKENS).")
             raise ValueError("Fix pass returned empty output." + hint)
         tex = sanitise_latex(fixed_raw, preferred_language=lang)
         tex_path.write_text(tex, encoding="utf-8")
